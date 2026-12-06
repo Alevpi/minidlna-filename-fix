@@ -90,14 +90,16 @@ The resulting `.deb` files are written to the parent directory. Review the build
 
 ## 6. Install and validate
 
-First keep a copy of the currently installed package and its configuration. Install only the package built for your own Debian release and architecture. For example:
+Install only the main `minidlna` package built for your own Debian release and architecture (not the optional `minidlna-dbgsym` package). Use APT so dependencies are resolved:
 
 ```sh
-sudo dpkg -i ../minidlna_<your-built-version>_amd64.deb
+sudo apt install ../minidlna_<your-built-version>_amd64.deb
 sudo systemctl status minidlna --no-pager
 ```
 
-Replace the example package filename with the exact file produced by your build. Then test from the DLNA client:
+Replace the example package filename with the exact file produced by your build. Review APT's proposed changes before confirming.
+
+Then test from the DLNA client:
 
 1. Video titles should match the physical filenames, not embedded metadata titles.
 2. Title ordering should follow those filenames.
