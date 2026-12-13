@@ -1,116 +1,185 @@
-# Building with the physical video filename patch
+# Building the HomeLab MiniDLNA downstream package
 
-This guide applies the downstream filename patch to a Debian source package and builds a native Debian package. It does not publish or install a prebuilt NAS binary.
+This guide documents the verified nas4 build on Debian 13 (Trixie). It is a record of the source composition and build procedure, not a recommendation to omit security updates on other systems.
 
-## Scope and tested baseline
-
-The filename patch was extracted from the tested MiniDLNA `1.3.3+dfsg` source tree and verified on:
+## Verified build
 
 - Debian GNU/Linux 13 (Trixie)
-- OpenMediaVault 8.8.3-1
-- MiniDLNA package `1.3.3+dfsg-1.1+nas3`
-- Samsung QE49Q6FNA
+- OpenMediaVault 8.8.4-1
+- openmediavault-minidlna 8.1
+- Source package: minidlna 1.3.3+dfsg-1.1
+- Local package version: 1.3.3+dfsg-1.1+nas4
+- Architecture: amd64
+- FFmpeg 7 compatibility retained through Debian patch 16.
 
-The successful NAS package also contained two separate Debian security backports:
+## 1. Obtain the Debian Trixie source package
 
-- `18-CVE-2026-29508-dff-parser-bounds.patch`
-- `22-dsf-parser-bounds.patch`
+Use the source package matching Debian 13/Trixie, not a binary from Debian Unstable. In the verified build, the official source files were downloaded from the Debian pool:
 
-Those security patches are **not** part of `0001-video-title-use-filename.patch`. A build that omits applicable security fixes is not equivalent to the tested NAS package. Use a currently supported Debian source package with its security fixes, and verify the source patch series before building. Do not fetch or mix binaries from Debian Unstable.
+    minidlna_1.3.3+dfsg-1.1.dsc
+    minidlna_1.3.3+dfsg.orig.tar.xz
+    minidlna_1.3.3+dfsg-1.1.debian.tar.xz
 
-## 1. Prepare a Debian build environment
+Then extract and enter the source tree:
 
-Use Debian 13/Trixie and repositories matching that release. Ensure matching `deb-src` entries are enabled; then:
+    dpkg-source -x minidlna_1.3.3+dfsg-1.1.dsc
+    cd minidlna-1.3.3+dfsg
 
-```sh
-sudo apt update
-sudo apt install build-essential devscripts quilt dpkg-dev
-sudo apt build-dep minidlna
-apt source minidlna
-```
+The .dsc inline signature could not be verified in the recorded build environment. dpkg-source successfully checked the source archive checksums declared in the .dsc and extracted/applied the Debian source patches. Do not describe this as a verified GPG signature.
 
-If `apt source` reports that no source URI is configured, enable the matching Trixie `deb-src` entries in your APT sources, run `sudo apt update`, and retry. Do not add Debian Unstable repositories.
+## 2. Install/check build dependencies
 
-## 2. Check the source package before changing it
+On a matching Trixie build environment, install the package build dependencies and verify them before building:
 
-Enter the extracted source directory:
+    sudo apt update
+    sudo apt build-dep minidlna
+    dpkg-checkbuilddeps
 
-```sh
-cd minidlna-*/
-```
+The verified build had no unresolved build dependencies. The source package's debian/rules was not modified.
 
-Inspect the source version and Debian patch series:
+## 3. Preserve the Debian Trixie patch series
 
-```sh
-dpkg-parsechangelog -S Version
-cat debian/patches/series
-```
+The standard Trixie series retained these patches, including FFmpeg 7 compatibility:
 
-Confirm that the source is the intended MiniDLNA version and that all security fixes applicable to your Debian release are present. In particular, the tested NAS build included the two security backports listed above. If you cannot establish that the source package contains the required security fixes, stop and resolve that first; do not treat this filename patch as a security update.
+    01-run-instead-of-var-run.patch
+    03-make-sure-the-database-is-closed-after-scanning.patch
+    07-fix-multi-artist-album-handling.patch
+    08-Fix-testupnpdescgen-build.patch
+    10-do-not-close-socket-on-sighup.patch
+    13-spelling-and-typos.patch
+    14-autoupdate.patch
+    15-thumbnails.patch
+    16-Add-compatibility-with-FFMPEG-7.0.patch
 
-## 3. Add the filename patch using Quilt
+## 4. Add the UPnP event race fix
 
-Download or copy `patches/0001-video-title-use-filename.patch` from this repository into a location accessible from the source tree. For example, if you saved it in `/tmp`:
+The Debian 1.3.3+dfsg-2 patch archive was inspected. The following non-security fix was selected:
 
-```sh
-quilt new 23-video-title-use-filename.patch
-quilt add upnpsoap.c
-patch -p1 < /tmp/0001-video-title-use-filename.patch
-quilt refresh
-```
+    19-upnpevents-unsubscribe-while-connecting.patch
 
-Quilt records the new patch in `debian/patches/series`. Check the result:
+It addresses the race where a subscriber is removed while the initial event notification is connecting. Without the guard, notify->sub can be null when upnp_event_prepare() reaches its assertion.
 
-```sh
-tail -n 5 debian/patches/series
-quilt applied
-```
+The following separate security patches were intentionally not included in this local nas4 build:
 
-The patch changes only `upnpsoap.c`. It changes the ContentDirectory title expression for video objects to use `OBJECTS.NAME`, while retaining `DETAILS.TITLE` for non-video objects. It also applies that expression to title sorting and title search.
+    18-CVE-2026-29508-dff-parser-bounds.patch
+    22-dsf-parser-bounds.patch
 
-## 4. Set a distinct local package version
+They were not added to debian/patches/series and were not applied. This is a historical description of the user's local build decision, not a recommendation to run without applicable security fixes. For any new deployment, review Debian's current security advisories and supported package updates.
 
-The package version must be newer than the installed package if you intend to upgrade it. Choose a local version suffix appropriate to the source version you downloaded. For the exact tested Debian revision, an example is:
+Add patch 19 to debian/patches and to debian/patches/series after the standard Trixie patches. Verify it applies with Quilt.
 
-```sh
-dch --newversion '1.3.3+dfsg-1.1+nasfix1' --distribution trixie 'Use physical filenames for DLNA video titles, sorting and search.'
-```
+## 5. Add the physical video filename change
 
-If your source package has a different upstream or Debian revision, adapt the version accordingly rather than copying the example unchanged. Do not reuse the tested `nas3` version for a different build.
+The original published patch is:
 
-## 5. Build the binary package
+    patches/0001-video-title-use-filename.patch
 
-From the source root:
+That patch represents the successful nas3 behavior, but its original hunk context did not apply cleanly to the Trixie source. For nas4, the same five semantic changes were applied directly to the Trixie upnpsoap.c using Quilt, then exported as:
 
-```sh
-dpkg-buildpackage -us -uc -b
-```
+    23-video-title-use-filename.patch
 
-The resulting `.deb` files are written to the parent directory. Review the build log and package version before installing anything.
+The expression used for video titles and title operations is:
 
-## 6. Install and validate
+    CASE WHEN o.CLASS = 'item.videoItem' THEN o.NAME ELSE d.TITLE END
 
-Install only the main `minidlna` package built for your own Debian release and architecture (not the optional `minidlna-dbgsym` package). Use APT so dependencies are resolved:
+The change is applied to:
+- dc:title sort criteria;
+- the COLUMNS title expression returned by ContentDirectory queries;
+- forced title sorting;
+- LG client title ordering;
+- title search criteria.
 
-```sh
-sudo apt install ../minidlna_<your-built-version>_amd64.deb
-sudo systemctl status minidlna --no-pager
-```
+Non-video objects continue to use d.TITLE. The patch changes only upnpsoap.c. It does not rename media files or rewrite metadata.
 
-Replace the example package filename with the exact file produced by your build. Review APT's proposed changes before confirming.
+For a fresh build, create a Quilt patch, add upnpsoap.c, make the equivalent five changes against the exact source version, refresh the patch, and inspect quilt diff. Do not assume the nas3 patch hunks apply unchanged to another Debian source revision.
 
-Then test from the DLNA client:
+The resulting nas4 patch series was:
 
-1. Video titles should match the physical filenames, not embedded metadata titles.
-2. Title ordering should follow those filenames.
-3. Non-video titles should retain their existing metadata-based behaviour.
-4. Existing media files and the MiniDLNA database should remain unchanged.
+    01-run-instead-of-var-run.patch
+    03-make-sure-the-database-is-closed-after-scanning.patch
+    07-fix-multi-artist-album-handling.patch
+    08-Fix-testupnpdescgen-build.patch
+    10-do-not-close-socket-on-sighup.patch
+    13-spelling-and-typos.patch
+    14-autoupdate.patch
+    15-thumbnails.patch
+    16-Add-compatibility-with-FFMPEG-7.0.patch
+    19-upnpevents-unsubscribe-while-connecting.patch
+    23-video-title-use-filename.patch
 
-This is a ContentDirectory response/query-layer change. It does not rename media, rewrite embedded metadata, or require deleting/rebuilding `files.db`.
+## 6. Set the local package version and build
+
+The verified changelog version was:
+
+    1.3.3+dfsg-1.1+nas4
+
+The changelog recorded the local build, UPnP unsubscribe race fix, physical video filename behavior, and retention of Debian Trixie patches/FFmpeg 7 compatibility.
+
+Build binary packages:
+
+    dpkg-buildpackage -us -uc -b
+
+The recorded build completed successfully and produced the main minidlna package and its optional dbgsym package for amd64.
+
+## 7. Install carefully
+
+Before installing on a production NAS:
+- verify the package version and architecture;
+- simulate the APT transaction and confirm only intended packages change;
+- preserve a copy of /etc/minidlna.conf;
+- preserve local systemd drop-ins and verify mount dependencies remain intact.
+
+The verified installation used APT to install the locally built minidlna .deb. It upgraded minidlna without adding or removing other packages. The /etc/minidlna.conf checksum remained unchanged, and the systemd mounts.conf drop-in remained present.
+
+## 8. systemd media mount ordering
+
+The tested NAS used this systemd drop-in:
+
+    /etc/systemd/system/minidlna.service.d/mounts.conf
+
+    [Unit]
+    RequiresMountsFor=/srv/dev-disk-by-uuid-923612DC3612C0E1 /srv/dev-disk-by-uuid-1A96A5FF96A5DC0F
+
+This ensures the media filesystems are mounted before MiniDLNA starts. Adapt the mount paths to the actual system. After changing a unit drop-in, run systemctl daemon-reload and verify the resulting Requires/After dependencies.
+
+## 9. Configure clean DLNA library root names
+
+To show the library names directly under the DLNA server rather than exposing UUID mount-point directory names, configure media_dir to point at the actual media folders:
+
+    friendly_name=HomeLab NAS
+    db_dir=/var/cache/minidlna
+    media_dir=V,/path/to/Series
+    media_dir=V,/path/to/Movies
+
+On the tested system these paths ended in /Сериалы and /Фильмы on the two mounted NTFS volumes.
+
+Changing media_dir roots changes the indexed paths and requires a library rescan/re-index. In the verified deployment the database was repopulated and was approximately 12 MB after scanning. Do not manually delete files.db or art_cache as a routine step. The service account must have read/traverse permission on the directories.
+
+The confirmed Windows Explorer DLNA hierarchy was:
+
+    This PC
+    └── HomeLab NAS
+        ├── Фильмы
+        └── Сериалы
+
+This does not change SMB share names or filesystem mount paths.
+
+## 10. Validation checklist
+
+After installation, validate on the actual DLNA clients:
+
+1. The service is active and both media filesystems are mounted.
+2. Video titles are the physical filenames, not embedded metadata titles.
+3. Video title sorting and title search follow the physical filenames.
+4. Music and other non-video titles still use metadata titles.
+5. The UPnP assertion does not recur during real client use.
+6. Windows/TV show the expected library roots.
+
+The nas4 service was observed active after installation, and the previously reported UPnP assertion did not recur during the recorded post-install observation. Windows Explorer confirmed the simplified library root names. Do not generalize this limited observation into a guarantee for every client or workload.
 
 ## Notes
 
-- Review the Debian changelog and patch series before every build; package versions and security fixes change over time.
-- Do not use Debian Unstable binaries or repositories on a Trixie system.
-- This guide is for building from source. It is not a recommendation to install an unreviewed package on a production NAS.
-- The patch was tested on one Samsung television and one OMV/Debian setup; compatibility with other renderers is not guaranteed.
+- This build guide records one tested configuration and is not a substitute for checking current Debian security updates.
+- Do not use Debian Unstable binaries or repositories on a Trixie OMV system.
+- Keep package source version, Debian patch series, and local Quilt patches under review when rebuilding.
+- The filename change does not require deleting the MiniDLNA database. Changing media_dir roots does trigger re-indexing.
